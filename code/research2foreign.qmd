@@ -1,0 +1,143 @@
+```{r}
+#| label: setup
+#| include: FALSE
+#| echo: FALSE
+
+set.seed(0623)
+options (warn = -1)
+# packbirth loading
+library(pacman)
+p_load("here",
+       "haven",
+       "car",
+       "tidyverse",
+       "ggplot2",
+       "bruceR",
+       "emmeans",
+       "modelsummary",
+       "scales",
+       "dotwhisker",
+       "tableone",
+       "flextable",
+       "officer")
+```
+
+# dataLoda
+```{r}
+data_raw <- import('../data/dataraw.csv') %>% 
+  select(.,Q6,id,QID,start_time,end_time,duration_seconds,ip_province:X2c,B1:B10,F1_1:F8,F10:F12) %>% 
+  mutate(gender = coalesce(X1A1,X1A2,X1B1,X1B2,X1C),
+         gender = 2 - gender,
+         age = coalesce(X2a,X2b,X2c),
+         ccp = if_else(F8 ==1,1,0),
+         income = F12,
+         care = B1,
+         manyi = B2,
+         know = B3,
+         us2china = B4,
+         intere = B5,
+         trustGov = F2,
+         occ = if_else(F11 %in% c(1:3,6),1,0),
+         B8_dummy = if_else(B8 %in% c(1:3),0,1),
+         B9_dummy = if_else(B9 %in% c(1:3),0,1),
+         B10_dummy = if_else(B10 %in% c(1:3),0,1)
+         ) 
+data_raw$edu <- Recode(data_raw$F5,"1:2 = 1;3 = 2;4:6 = 3;7:9 = 4")
+data_raw$edu_cate <- Recode(data_raw$F5,"1:6 = 0;7:9 = 1")
+data_raw$age_cate <- Recode(data_raw$age,"3 = 0;1:2 = 1")
+data_raw$nationlism <- data_raw %>% 
+  select(.,F1_1:F1_3) %>% 
+  rowMeans(.,na.rm = TRUE)
+```
+
+# dataAnalysis
+## group
+
+```{r}
+data_raw <- data_raw %>% 
+  mutate(
+    group = case_when(
+      !is.na(X1A1) ~ "X1A1",
+      !is.na(X1A2) ~ "X1A2",
+      !is.na(X1B1) ~ "X1B1",
+      !is.na(X1B2) ~ "X1B2",
+      !is.na(X1C) ~ "X1C",
+    ),
+    source = case_when(
+      group %in% c("X1A1", "X1B1") ~ "AI",
+      group %in% c("X1A2", "X1B2") ~ "Gov",
+      group %in% "X1C" ~ "Control",
+    ),
+    frame = case_when(
+      group %in% c("X1A1", "X1A2") ~ "science",
+      group %in% c("X1B1", "X1B2") ~ "emotion"
+    ),
+    source_frame = paste(source, frame, sep = "_"),
+    group5 = case_when(
+      group == "X1A1" ~ "AI_science",
+      group == "X1A2" ~ "Gov_science",
+      group == "X1B1" ~ "AI_emotion",
+      group == "X1B2" ~ "Gov_emotion",
+      group == "X1C"  ~ "Control"
+    )
+  ) %>% 
+  filter(group5 != "Control")
+
+data_raw_long <- data_raw %>% 
+  pivot_longer(cols = B8:B10, names_to = "outcome", values_to = "value")
+  
+```
+
+## test_balance
+```{r}
+vars_bal <- c("gender","age","edu","income")
+factorVars <- vars_bal
+t1_bal <- CreateTableOne(vars = vars_bal,
+                         strata = "source_frame",  
+                         data = data_raw,
+                         factorVars = factorVars)
+t1_bal <- print(t1_bal, showAllLevels = TRUE,smd = TRUE,printToggle = FALSE) %>% 
+  as.data.frame() %>% 
+  rownames_to_column(var = "Variable") 
+```
+
+# regression
+## test_all
+```{r}
+ls_cv <- c(
+  age = "年龄",
+  edu = "教育水平",
+  gender = "性别",
+  ccp = "党员",
+  income = "收入",
+  occ = "体制内/外",
+  nationlism = "民族主义",
+  know = "半导体知识",
+  care = "频率",
+  us2china = "中美外交"
+)
+lm7 <- lm(B7 ~ group5 + occ + age + gender + manyi + care + nationlism + us2china,data = data_raw)
+lm8 <- update(lm7, B8 ~ .)
+emmeans(lm8, pairwise ~ group5, adjust = "tukey")
+```
+
+## tets_source/frame
+```{r}
+lm7_source <- update(lm7,. ~ . + source - group5)
+lm8_source <- update(lm8,. ~ . + source - group5)
+lm7_frame <- update(lm7,. ~ . + frame - group5)
+lm8_frame <- update(lm8,. ~ . + frame - group5)
+ls_model <- list(
+  "Model7" = lm7,
+  "Model8" = lm8,
+  "Source7" = lm7_source,
+  "Source8" = lm8_source,
+  "Frame7" = lm7_frame,
+  "Frame8" = lm8_frame
+)
+modelsummary(ls_model,
+             coef_rename = ls_cv,
+             stars = TRUE)
+```
+
+
